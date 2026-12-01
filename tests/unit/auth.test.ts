@@ -26,6 +26,14 @@ describe("findKey", () => {
     expect(findKey(CONFIG, "tok-0123456789abcdef")?.name).toBe("hermes");
     expect(findKey(CONFIG, "wrong")).toBeNull();
   });
+  it("rejects the empty token and prefixes or extensions of a valid token", () => {
+    expect(findKey(CONFIG, "")).toBeNull();
+    expect(findKey(CONFIG, "tok-0123456789abcde")).toBeNull();
+    expect(findKey(CONFIG, "tok-0123456789abcdef0")).toBeNull();
+  });
+  it("resolves the second key, not only the first", () => {
+    expect(findKey(CONFIG, "tok-fedcba9876543210")?.name).toBe("guest");
+  });
 });
 
 describe("effectivePermissions", () => {

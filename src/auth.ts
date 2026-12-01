@@ -1,9 +1,21 @@
+import { createHash, timingSafeEqual } from "node:crypto";
 import type { Config, KeyConfig, Permission } from "./config.js";
 import { PERMISSIONS } from "./config.js";
 import { PermissionError } from "./errors.js";
 
+function digest(token: string): Buffer {
+  return createHash("sha256").update(token, "utf8").digest();
+}
+
+// Constant-time over the whole key list: hashing equalizes lengths for
+// timingSafeEqual, and every key is compared so the match position does not leak.
 export function findKey(config: Config, token: string): KeyConfig | null {
-  return config.keys.find((key) => key.token === token) ?? null;
+  const presented = digest(token);
+  let match: KeyConfig | null = null;
+  for (const key of config.keys) {
+    if (timingSafeEqual(presented, digest(key.token))) match = key;
+  }
+  return match;
 }
 
 export function effectivePermissions(config: Config, key: KeyConfig, mailboxName: string): Permission[] {
