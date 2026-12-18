@@ -7,7 +7,7 @@
 | `list_messages` | List messages with concise metadata and snippets; defaults to the newest 20 unread inbox messages. |
 | `search_messages` | Search one folder by text, sender, subject, or date range. |
 | `get_message` | Read a message with its envelope and authentication summary; the body arrives as markdown with links preserved, `raw` returns the unconverted stored body, and `body_offset` pages bodies past the 30k-character window. Optional raw headers. |
-| `get_attachment` | Fetch one attachment as text or base64, subject to the 10 MB cap. |
+| `get_attachment` | Fetch one attachment as text or base64, subject to the 10 MB cap; also returns a temporary download URL when `public_url` is configured. |
 | `create_draft` | Create a fresh or server-threaded reply draft without sending it; attachments are passed by reference. |
 | `update_draft` | Update supplied draft fields while preserving the others, and return the current draft ID; providing attachments replaces the set. |
 | `send_draft` | Send an existing draft, which is the only way MailMCP sends mail. |
@@ -15,6 +15,12 @@
 | `mark_read` | Mark messages as read. |
 | `mark_unread` | Mark messages as unread. |
 | `delete_message` | Move messages to Trash without permanently deleting them. |
+
+## Attachment downloads
+
+Some MCP clients drop binary tool results. When the config sets `public_url`, `get_attachment` also returns a link, `<public_url>/download/<token>`, that serves the file over plain `GET` with no bearer token. Anyone holding the link can fetch that one attachment until it expires, 30 minutes after creation; it can be reused until then. Links are lost on server restart.
+
+`public_url` is the externally reachable base URL of the server, and a reverse proxy in front of it must forward `/download/`. The token is part of the path, so exclude that path from the proxy's access logs.
 
 ## Outgoing attachments
 

@@ -44,7 +44,20 @@ const keySchema = z.object({
   grants: z.record(z.string(), permissionList).optional(),
 }).strict();
 
+function isPublicBaseUrl(value: string): boolean {
+  if (!URL.canParse(value)) return false;
+  const { protocol, username, password } = new URL(value);
+  return ["http:", "https:"].includes(protocol) && username === "" && password === "" && !/[?#\s]/.test(value);
+}
+
+const publicUrlSchema = z.string()
+  .refine(isPublicBaseUrl, {
+    message: "public_url must be an absolute http(s) URL without credentials, query, or fragment",
+  })
+  .transform((value) => value.replace(/\/+$/, ""));
+
 const configSchema = z.object({
+  public_url: publicUrlSchema.optional(),
   mailboxes: z.record(z.string(), mailboxSchema),
   keys: z.array(keySchema).min(1),
 }).strict();

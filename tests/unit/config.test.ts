@@ -51,6 +51,18 @@ describe("loadConfig", () => {
     if (hermes?.backend === "imap") expect(hermes.imap.pass).toBe("s3cret");
     expect(config.keys[0]?.token).toBe("tok-0123456789abcdef");
   });
+  it.each([
+    ["https://mail.example.test", "https://mail.example.test"],
+    ["https://example.test/mailmcp/", "https://example.test/mailmcp"],
+  ])("accepts public_url %s without its trailing slash", (configured, expected) => {
+    expect(loadConfig(writeTemp(`public_url: ${configured}\n${VALID}`), ENV).public_url).toBe(expected);
+  });
+  it.each([
+    "mail.example.test", "ftp://mail.example.test", "https://mail.example.test/?a=1",
+    "https://mail.example.test/#top", "https://user:pw@mail.example.test",
+  ])("rejects public_url %s", (configured) => {
+    expect(() => loadConfig(writeTemp(`public_url: "${configured}"\n${VALID}`), ENV)).toThrow("public_url must be");
+  });
   it("rejects a misspelled permission", () => {
     const bad = VALID.replace("[read, draft, send, organize, delete]", "[read, sendd]");
     expect(() => loadConfig(writeTemp(bad), ENV)).toThrow();

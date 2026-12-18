@@ -6,6 +6,7 @@ import { logger } from "../../src/logger.js";
 import type { Config } from "../../src/config.js";
 import { registerTools } from "../../src/tools/index.js";
 import type { ToolContext } from "../../src/tools/registry.js";
+import { DownloadStore } from "../../src/downloads.js";
 import { UPLOAD_MAX_BYTES, UploadStore } from "../../src/uploads.js";
 import type {
   Address, AttachmentContent, BulkResult, DraftInput, Folder, ListOptions,
@@ -95,6 +96,7 @@ async function connect(
     key: CONFIG.keys[keyIndex]!,
     backends: new Map<string, MailBackend>([["hermes", backend], ["shared", backend]]),
     uploads,
+    downloads: new DownloadStore(),
   };
   const server = new McpServer({ name: "mailmcp-test", version: "0.0.0" });
   registerTools(server, context);
@@ -341,12 +343,14 @@ describe("tool layer", () => {
     expect(backend.lastDraft).toBeNull();
   });
 
-  it("get_attachment passes the 10 MB cap and returns text for text types", async () => {
+  it("get_attachment passes the 10 MB cap and, without a public_url, returns text inline with no link", async () => {
     const backend = new FakeBackend();
     const { client } = await connect(0, backend);
     const result = await client.callTool({ name: "get_attachment", arguments: { id: "INBOX:1", index: 0 } });
     expect(backend.calls).toContain(`getAttachment:${10 * 1024 * 1024}`);
+    expect(result.content).toHaveLength(1);
     expect(textOf(result)).toContain("hi");
+    expect(textOf(result)).not.toContain("/download/");
   });
 
   it("get_message serves markdown by default and the raw body on request", async () => {

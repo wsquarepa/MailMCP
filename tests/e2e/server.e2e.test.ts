@@ -1,8 +1,10 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { Config } from "../../src/config.js";
+import { DownloadStore } from "../../src/downloads.js";
+import { BackendUnavailableError, NotFoundError } from "../../src/errors.js";
 import { ImapSmtpBackend } from "../../src/imap/backend.js";
 import { startServer } from "../../src/server.js";
 import { closeBackends } from "../../src/tools/registry.js";
@@ -10,7 +12,10 @@ import type { MailBackend } from "../../src/types.js";
 import { UPLOAD_MAX_BYTES, UploadStore } from "../../src/uploads.js";
 import { imapMailboxConfig, seedHtmlMessage, seedMessage } from "../helpers/greenmail.js";
 
+const PUBLIC_URL = "https://mail.example.test/prefix";
+
 const CONFIG: Config = {
+  public_url: PUBLIC_URL,
   mailboxes: { hermes: imapMailboxConfig() },
   keys: [
     { name: "hermes", token: "tok-hermes-0123456789", default_mailbox: "hermes",
@@ -46,7 +51,9 @@ describe("server e2e (requires GreenMail)", () => {
 
   beforeAll(async () => {
     backends = new Map([["hermes", new ImapSmtpBackend("hermes", imapMailboxConfig())]]);
-    const started = await startServer({ config: CONFIG, port: 0, backends, uploads: new UploadStore() });
+    const started = await startServer({
+      config: CONFIG, port: 0, backends, uploads: new UploadStore(), downloads: new DownloadStore(),
+    });
     close = started.close;
     baseUrl = `http://localhost:${started.port}`;
     await seedMessage(subject, "e2e body", {}, []);
@@ -294,6 +301,100 @@ describe("server e2e (requires GreenMail)", () => {
     const fetched = await client.callTool({ name: "get_attachment", arguments: { id: draftId, index: 0 } });
     expect(textOf(fetched)).toContain("forward me");
     await client.close();
+  });
+
+  async function attachmentResult(filename: string, content: Buffer): Promise<ToolCallResult> {
+    const linkSubject = `${subject}-link-${filename.length}-${content.length}`;
+    await seedMessage(linkSubject, "carries a file", {}, [{ filename, content }]);
+    const { client, transport } = clientFor(baseUrl, "tok-reader-0123456789");
+    await client.connect(transport);
+    const found = await client.callTool({ name: "search_messages", arguments: { subject: linkSubject } });
+    const id = /\[hermes (INBOX:\d+)\]/.exec(textOf(found))?.[1];
+    const result = await client.callTool({ name: "get_attachment", arguments: { id, index: 0 } });
+    await client.close();
+    return result;
+  }
+
+  // Stands in for the reverse proxy that maps public_url onto the server.
+  function localLink(result: ToolCallResult): string {
+    const path = textOf(result).split(PUBLIC_URL)[1]?.split(/\s/)[0];
+    expect(path).toMatch(/^\/download\/[0-9a-f]{64}$/);
+    return `${baseUrl}${path}`;
+  }
+
+  it("get_attachment links to a reusable download that needs no bearer token", async () => {
+    const pdf = Buffer.from([0x25, 0x50, 0x44, 0x46, 0x00, 0xff, 0x0a]);
+    const result = await attachmentResult("list.pdf", pdf);
+    expect(textOf(result)).toContain("list.pdf (application/pdf, 7 bytes)");
+    expect(result.content).toContainEqual(expect.objectContaining({
+      type: "resource",
+      resource: expect.objectContaining({ blob: "JVBERgD/Cg==" }),
+    }));
+    const link = localLink(result);
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const response = await fetch(link);
+      expect(response.status).toBe(200);
+      expect(Buffer.from(await response.arrayBuffer())).toEqual(pdf);
+      expect(Object.fromEntries(response.headers)).toMatchObject({
+        "content-type": "application/pdf",
+        "content-length": "7",
+        "x-content-type-options": "nosniff",
+        "cache-control": "private, no-store",
+      });
+    }
+  });
+
+  it("downloads are served as files under an encoded form of the sender's filename", async () => {
+    const response = await fetch(localLink(await attachmentResult('r\u00e9sum\u00e9 "v1" (a\'b)*.html', Buffer.from("<b>x</b>"))));
+    expect(response.headers.get("content-disposition")).toBe(
+      "attachment; filename=\"r_sum_ _v1_ (a'b)*.html\"; " +
+      "filename*=UTF-8''r%C3%A9sum%C3%A9%20%22v1%22%20%28a%27b%29%2A.html",
+    );
+  });
+
+  it("downloads with a malformed sender MIME type fall back to application/octet-stream", async () => {
+    const link = localLink(await attachmentResult("odd.bin", Buffer.from("odd")));
+    const spy = vi.spyOn(backends.get("hermes")!, "getAttachment").mockResolvedValueOnce({
+      filename: "odd.bin", mimeType: "text/html\r\nx-injected: 1", size: 3, content: Buffer.from("odd"),
+    });
+    const response = await fetch(link);
+    spy.mockRestore();
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toBe("application/octet-stream");
+  });
+
+  it("download endpoint tells the caller how to recover from an unknown or expired link", async () => {
+    const response = await fetch(`${baseUrl}/download/${"0".repeat(64)}`);
+    expect(response.status).toBe(404);
+    expect(((await response.json()) as { error: string }).error).toContain("call get_attachment again");
+  });
+
+  it("download endpoint rejects methods other than GET", async () => {
+    const response = await fetch(`${baseUrl}/download/${"0".repeat(64)}`, { method: "POST", body: "x" });
+    expect(response.status).toBe(405);
+    expect(response.headers.get("allow")).toBe("GET");
+  });
+
+  it("download endpoint maps a deleted message to 404 and an unavailable mailbox to 502", async () => {
+    const link = localLink(await attachmentResult("gone.pdf", Buffer.from("gone")));
+    const backend = backends.get("hermes")!;
+    const failWith = async (error: Error): Promise<Response> => {
+      const spy = vi.spyOn(backend, "getAttachment").mockRejectedValueOnce(error);
+      try {
+        return await fetch(link);
+      } finally {
+        spy.mockRestore();
+      }
+    };
+    const gone = await failWith(new NotFoundError("INBOX:1"));
+    expect(gone.status).toBe(404);
+    expect(((await gone.json()) as { error: string }).error).toContain("not found");
+    const unavailable = await failWith(new BackendUnavailableError("hermes", "timeout"));
+    expect(unavailable.status).toBe(502);
+    expect(((await unavailable.json()) as { error: string }).error).toContain("retry later");
+    const broken = await failWith(new TypeError("internal detail"));
+    expect(broken.status).toBe(500);
+    expect(await broken.text()).not.toContain("internal detail");
   });
 
   it("rejects an unknown upload id with re-upload guidance", async () => {

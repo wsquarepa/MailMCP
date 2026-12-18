@@ -2,6 +2,7 @@
 import { accessSync, constants, realpathSync, statSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { loadConfig, type Config } from "./config.js";
+import { DownloadStore } from "./downloads.js";
 import { GraphTokenProvider } from "./graph/tokens.js";
 import { logger } from "./logger.js";
 import { startServer } from "./server.js";
@@ -57,7 +58,9 @@ async function serve(): Promise<void> {
   const config = loadConfigFromEnv();
   const port = validatePort(requiredEnv("PORT"));
   const backends = buildBackends(config, graphCacheDir(config));
-  const server = await startServer({ config, port, backends, uploads: new UploadStore() });
+  const server = await startServer({
+    config, port, backends, uploads: new UploadStore(), downloads: new DownloadStore(),
+  });
   const shutdown = (signal: string): void => {
     logger.info({ signal }, "shutting down");
     void server.close().then(() => closeBackends(backends)).then(() => process.exit(0));

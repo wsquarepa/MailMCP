@@ -10,7 +10,7 @@ import { ATTACHMENT_MAX_BYTES, BODY_MAX_CHARS, windowBody } from "../mail/clean.
 import {
   formatAccounts, formatBulk, formatFolders, formatListing, formatMessage,
 } from "../mail/format.js";
-import type { Address, DraftAttachment, DraftInput, MailBackend } from "../types.js";
+import type { Address, AttachmentContent, DraftAttachment, DraftInput, MailBackend } from "../types.js";
 import { UPLOAD_MAX_BYTES } from "../uploads.js";
 import { resolveMailbox, type ToolContext } from "./registry.js";
 
@@ -107,6 +107,23 @@ interface DraftArgs {
 const ATTACHMENT_SHAPES =
   "each attachments entry is either { filename, mime_type, upload_id } for bytes staged via POST /upload, " +
   "or { source_message_id, source_index, filename? } to copy an attachment from an existing message";
+
+function attachmentContent(attachment: AttachmentContent): CallToolResult["content"][number] {
+  if (TEXT_MIME_PREFIXES.some((p) => attachment.mimeType.startsWith(p))) {
+    return {
+      type: "text",
+      text: `${attachment.filename} (${attachment.mimeType}):\n${attachment.content.toString("utf8")}`,
+    };
+  }
+  return {
+    type: "resource",
+    resource: {
+      uri: `attachment://${encodeURIComponent(attachment.filename)}`,
+      mimeType: attachment.mimeType,
+      blob: attachment.content.toString("base64"),
+    },
+  };
+}
 
 const MAX_DRAFT_ATTACHMENTS = 10;
 
@@ -301,27 +318,31 @@ export function registerTools(server: McpServer, context: ToolContext): void {
   }));
 
   server.registerTool("get_attachment", {
-    description: "Fetch one attachment by message id and index (from get_message). Text types return as text, binary as base64. 10 MB cap.",
+    description: "Fetch one attachment by message id and index (from get_message). Text types return as text, binary as base64. When the server has a public URL configured, the result also starts with a temporary download URL that needs no authorization header; use it when your client cannot read the inline content. 10 MB cap.",
     inputSchema: {
       mailbox: z.string().optional(),
       id: z.string(),
       index: z.number().int().min(0),
     },
   }, async (args) => runTool("get_attachment", key.name, args.mailbox ?? null, async () => {
-    const { backend } = gate(args.mailbox, "read");
+    const { name, backend } = gate(args.mailbox, "read");
     const attachment = await backend.getAttachment(args.id, args.index, ATTACHMENT_MAX_BYTES);
-    if (TEXT_MIME_PREFIXES.some((p) => attachment.mimeType.startsWith(p))) {
-      return text(`${attachment.filename} (${attachment.mimeType}):\n${attachment.content.toString("utf8")}`);
-    }
+    const inline = attachmentContent(attachment);
+    const publicUrl = context.config.public_url;
+    if (publicUrl === undefined) return { content: [inline] };
+    const link = context.downloads.put(
+      { keyName: key.name, mailbox: name, messageId: args.id, index: args.index }, Date.now(),
+    );
     return {
-      content: [{
-        type: "resource",
-        resource: {
-          uri: `attachment://${encodeURIComponent(attachment.filename)}`,
-          mimeType: attachment.mimeType,
-          blob: attachment.content.toString("base64"),
+      content: [
+        {
+          type: "text",
+          text: `${attachment.filename} (${attachment.mimeType}, ${attachment.size} bytes)\n` +
+            `Download (no authorization header needed, expires ${link.expiresAt.toISOString()}): ` +
+            `${publicUrl}/download/${link.token}`,
         },
-      }],
+        inline,
+      ],
     };
   }));
 

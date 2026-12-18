@@ -1,4 +1,5 @@
 import type { Config, KeyConfig } from "../config.js";
+import type { DownloadStore } from "../downloads.js";
 import { InvalidInputError } from "../errors.js";
 import { GraphBackend } from "../graph/backend.js";
 import { GraphTokenProvider } from "../graph/tokens.js";
@@ -17,6 +18,7 @@ export interface ToolContext {
   key: KeyConfig;
   backends: Map<string, MailBackend>;
   uploads: UploadStore;
+  downloads: DownloadStore;
 }
 
 export function buildBackends(config: Config, graphCacheDir: string): Map<string, MailBackend> {
