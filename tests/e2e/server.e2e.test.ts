@@ -191,6 +191,21 @@ describe("server e2e (requires GreenMail)", () => {
     await client.close();
   });
 
+  it("opens an HTML email containing a table without rows, as markdown and raw", async () => {
+    const emptyTableSubject = `${subject}-empty-table`;
+    await seedHtmlMessage(emptyTableSubject, "<p>Order shipped</p><table></table><p>Thanks</p>");
+    const { client, transport } = clientFor(baseUrl, "tok-hermes-0123456789");
+    await client.connect(transport);
+    const found = await client.callTool({ name: "search_messages", arguments: { subject: emptyTableSubject } });
+    const id = /\[hermes ([^\]]+)\]/.exec(textOf(found))?.[1];
+    expect(id).toBeDefined();
+    const markdown = textOf(await client.callTool({ name: "get_message", arguments: { id } }));
+    expect(markdown).toContain("Order shipped\n\nThanks");
+    const raw = textOf(await client.callTool({ name: "get_message", arguments: { id, raw: true } }));
+    expect(raw).toContain("<table></table>");
+    await client.close();
+  });
+
   it("completes the triage flow: list unread, read, move to junk", async () => {
     const { client, transport } = clientFor(baseUrl, "tok-hermes-0123456789");
     await client.connect(transport);

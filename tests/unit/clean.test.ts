@@ -84,6 +84,14 @@ describe("htmlToMarkdown", () => {
     expect(md).toContain("| 1 | 2 |");
   });
 
+  it.each([
+    ["bare", "<p>before</p><table></table><p>after</p>", "before\n\nafter"],
+    ["caption-only", "<table><caption>Order 42</caption></table>", "Order 42"],
+    ["nested in a cell", "<table><tr><th>A</th></tr><tr><td><table><tbody></tbody></table>1</td></tr></table>", "| A |\n| --- |\n| 1 |"],
+  ])("converts a table without rows to its inner content: %s", (_case, html, expected) => {
+    expect(htmlToMarkdown(html)).toBe(expected);
+  });
+
   it("drops images, keeping only alt text", () => {
     const md = htmlToMarkdown('<p><img src="https://t.test/pixel.gif" alt="Logo"> hello</p>');
     expect(md).toContain("Logo");

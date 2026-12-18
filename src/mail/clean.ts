@@ -21,6 +21,12 @@ turndown.addRule("imgAltText", {
   filter: "img",
   replacement: (_content, node) => (node as HTMLElement).getAttribute("alt") ?? "",
 });
+// The GFM plugin's table filters dereference rows[0] unchecked and throw on a
+// table without rows. Rules added later match first, so this shields them.
+turndown.addRule("rowlessTable", {
+  filter: (node) => node.nodeName === "TABLE" && (node as HTMLTableElement).rows.length === 0,
+  replacement: (content) => content,
+});
 
 export function htmlToMarkdown(html: string): string {
   return turndown.turndown(html);
