@@ -15,7 +15,8 @@
 # A configuration needs at least one mailbox and one key!
 
 # # Optional: externally reachable base URL of this server. Enables temporary
-# # attachment download links; the reverse proxy must forward /download/.
+# # attachment download and upload links; the reverse proxy must forward
+# # /download/ and /upload/.
 # public_url: https://mail.example.com
 
 # mailboxes:

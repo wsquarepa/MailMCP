@@ -7,7 +7,7 @@ import { GraphTokenProvider } from "./graph/tokens.js";
 import { logger } from "./logger.js";
 import { startServer } from "./server.js";
 import { buildBackends, closeBackends } from "./tools/registry.js";
-import { UploadStore } from "./uploads.js";
+import { UploadLinkStore, UploadStore } from "./uploads.js";
 
 const USAGE = [
   "Usage:",
@@ -59,7 +59,8 @@ async function serve(): Promise<void> {
   const port = validatePort(requiredEnv("PORT"));
   const backends = buildBackends(config, graphCacheDir(config));
   const server = await startServer({
-    config, port, backends, uploads: new UploadStore(), downloads: new DownloadStore(),
+    config, port, backends,
+    uploads: new UploadStore(), uploadLinks: new UploadLinkStore(), downloads: new DownloadStore(),
   });
   const shutdown = (signal: string): void => {
     logger.info({ signal }, "shutting down");

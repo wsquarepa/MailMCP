@@ -10,6 +10,22 @@ export class PermissionError extends ToolError {
   }
 }
 
+export class UploadPermissionError extends ToolError {
+  constructor(keyName: string) {
+    super(`Key '${keyName}' has no 'draft' permission on any mailbox; uploads are only for drafting attachments`);
+  }
+}
+
+export class UploadLinksDisabledError extends ToolError {
+  constructor() {
+    super(
+      "Upload links are disabled because this server has no public_url configured. " +
+      "If you hold this connection's bearer token, stage the file with POST /upload instead; " +
+      "otherwise ask the operator to set public_url.",
+    );
+  }
+}
+
 export class NotFoundError extends ToolError {
   constructor(id: string) {
     super(`Message ${id} not found; it may have been moved or deleted. Call list_messages for current ids.`);

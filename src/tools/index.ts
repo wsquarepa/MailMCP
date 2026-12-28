@@ -2,9 +2,9 @@ import addressparser from "nodemailer/lib/addressparser/index.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
-import { accessibleMailboxes, requirePermission } from "../auth.js";
+import { accessibleMailboxes, canStageUploads, requirePermission } from "../auth.js";
 import type { Permission } from "../config.js";
-import { InvalidInputError, ToolError } from "../errors.js";
+import { InvalidInputError, ToolError, UploadLinksDisabledError, UploadPermissionError } from "../errors.js";
 import { logger } from "../logger.js";
 import { ATTACHMENT_MAX_BYTES, BODY_MAX_CHARS, windowBody } from "../mail/clean.js";
 import {
@@ -105,7 +105,7 @@ interface DraftArgs {
 }
 
 const ATTACHMENT_SHAPES =
-  "each attachments entry is either { filename, mime_type, upload_id } for bytes staged via POST /upload, " +
+  "each attachments entry is either { filename, mime_type, upload_id } for bytes staged via upload_link, " +
   "or { source_message_id, source_index, filename? } to copy an attachment from an existing message";
 
 function attachmentContent(attachment: AttachmentContent): CallToolResult["content"][number] {
@@ -149,7 +149,7 @@ async function resolveAttachments(
       if (bytes === null) {
         throw new InvalidInputError(
           `attachment '${entry.filename}': upload_id '${entry.upload_id}' is unknown or expired; ` +
-          "POST the bytes to /upload again and use the returned upload_id",
+          "upload the bytes again through a new upload_link and use the returned upload_id",
         );
       }
       resolved.push({ filename: entry.filename, mimeType: entry.mime_type, content: bytes });
@@ -346,8 +346,24 @@ export function registerTools(server: McpServer, context: ToolContext): void {
     };
   }));
 
+  server.registerTool("upload_link", {
+    description: "Get a temporary single-use URL for uploading one local file to attach to a draft. POST the raw file bytes to it (no authorization header needed, 3 MB cap); the JSON response carries the upload_id for create_draft or update_draft. Call once per file.",
+    inputSchema: {},
+  }, async () => runTool("upload_link", key.name, null, async () => {
+    if (!canStageUploads(context.config, key)) throw new UploadPermissionError(key.name);
+    const publicUrl = context.config.public_url;
+    if (publicUrl === undefined) throw new UploadLinksDisabledError();
+    const link = context.uploadLinks.put({ keyName: key.name }, Date.now());
+    const url = `${publicUrl}/upload/${link.token}`;
+    return text(
+      `Upload link (single use, no authorization header needed, expires ${link.expiresAt.toISOString()}): ${url}\n` +
+      `POST the raw file bytes as the request body, not a multipart form: curl --data-binary @FILE ${url}\n` +
+      "Then pass { filename, mime_type, upload_id } in attachments, using the upload_id from the JSON response.",
+    );
+  }));
+
   server.registerTool("create_draft", {
-    description: "Create a draft: either a reply (reply_to_message_id + body; threading and recipients handled server-side) or a fresh message (to + subject + body). Nothing is sent until send_draft. Attachments are references, never inline bytes: stage a file with POST /upload (raw body, same bearer token, 3 MB cap) and pass { filename, mime_type, upload_id }, or copy from an existing message with { source_message_id, source_index }.",
+    description: "Create a draft: either a reply (reply_to_message_id + body; threading and recipients handled server-side) or a fresh message (to + subject + body). Nothing is sent until send_draft. Attachments are references, never inline bytes: stage a file through upload_link (3 MB cap) and pass { filename, mime_type, upload_id }, or copy from an existing message with { source_message_id, source_index }.",
     inputSchema: {
       mailbox: z.string().optional(),
       reply_to_message_id: z.string().optional(),

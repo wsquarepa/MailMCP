@@ -25,6 +25,12 @@ export function effectivePermissions(config: Config, key: KeyConfig, mailboxName
   return PERMISSIONS.filter((p) => merged.has(p));
 }
 
+// Staged uploads are not tied to a mailbox, so 'draft' on any one suffices.
+export function canStageUploads(config: Config, key: KeyConfig): boolean {
+  return Object.keys(config.mailboxes)
+    .some((name) => effectivePermissions(config, key, name).includes("draft"));
+}
+
 export interface MailboxAccess {
   mailbox: string;
   permissions: Permission[];

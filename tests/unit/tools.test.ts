@@ -7,7 +7,7 @@ import type { Config } from "../../src/config.js";
 import { registerTools } from "../../src/tools/index.js";
 import type { ToolContext } from "../../src/tools/registry.js";
 import { DownloadStore } from "../../src/downloads.js";
-import { UPLOAD_MAX_BYTES, UploadStore } from "../../src/uploads.js";
+import { UPLOAD_MAX_BYTES, UploadLinkStore, UploadStore } from "../../src/uploads.js";
 import type {
   Address, AttachmentContent, BulkResult, DraftInput, Folder, ListOptions,
   MailBackend, MessageFull, MessageSummary, SearchOptions, SendResult,
@@ -96,6 +96,7 @@ async function connect(
     key: CONFIG.keys[keyIndex]!,
     backends: new Map<string, MailBackend>([["hermes", backend], ["shared", backend]]),
     uploads,
+    uploadLinks: new UploadLinkStore(),
     downloads: new DownloadStore(),
   };
   const server = new McpServer({ name: "mailmcp-test", version: "0.0.0" });
@@ -112,15 +113,22 @@ function textOf(result: Awaited<ReturnType<Client["callTool"]>>): string {
 }
 
 describe("tool layer", () => {
-  it("registers all 13 tools", async () => {
+  it("registers all 14 tools", async () => {
     const { client } = await connect(0, new FakeBackend());
     const tools = await client.listTools();
     expect(tools.tools.map((t) => t.name).sort()).toEqual([
       "create_draft", "get_attachment", "get_message",
       "list_accounts", "list_folders", "list_messages", "mark_read",
       "mark_unread", "move_message", "search_messages", "send_draft",
-      "trash_message", "update_draft",
+      "trash_message", "update_draft", "upload_link",
     ]);
+  });
+
+  it("upload_link without a public_url names the alternative", async () => {
+    const { client } = await connect(0, new FakeBackend());
+    const result = await client.callTool({ name: "upload_link", arguments: {} });
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).toContain("ask the operator to set public_url");
   });
 
   it("list_messages defaults to unread, limit 20, offset 0, default mailbox", async () => {

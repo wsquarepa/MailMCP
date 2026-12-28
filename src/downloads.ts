@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { LinkStore } from "./links.js";
 
 export const DOWNLOAD_TTL_MS = 30 * 60 * 1000;
 
@@ -25,34 +25,9 @@ export interface DownloadTarget {
   index: number;
 }
 
-export interface DownloadLink {
-  token: string;
-  expiresAt: Date;
-}
-
-// The token alone authorizes the download: callers must check read permission
-// before put, and must never log the token. Entries hold references, not bytes.
-// Deliberate simplification: in-memory only, so links die on restart; the
-// upgrade path is a persistent store behind the same put/get interface.
-export class DownloadStore {
-  private readonly entries = new Map<string, { target: DownloadTarget; expiresAtMs: number }>();
-
-  private prune(nowMs: number): void {
-    for (const [token, entry] of this.entries) {
-      if (entry.expiresAtMs <= nowMs) this.entries.delete(token);
-    }
-  }
-
-  put(target: DownloadTarget, nowMs: number): DownloadLink {
-    this.prune(nowMs);
-    const token = randomBytes(32).toString("hex");
-    const expiresAtMs = nowMs + DOWNLOAD_TTL_MS;
-    this.entries.set(token, { target, expiresAtMs });
-    return { token, expiresAt: new Date(expiresAtMs) };
-  }
-
-  get(token: string, nowMs: number): DownloadTarget | null {
-    this.prune(nowMs);
-    return this.entries.get(token)?.target ?? null;
+// Targets are references, not bytes: the attachment is fetched per download.
+export class DownloadStore extends LinkStore<DownloadTarget> {
+  constructor() {
+    super(DOWNLOAD_TTL_MS);
   }
 }

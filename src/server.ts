@@ -3,28 +3,30 @@ import { createRequire } from "node:module";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
-import { effectivePermissions, findKey } from "./auth.js";
+import { canStageUploads, findKey } from "./auth.js";
 import type { Config } from "./config.js";
 import { fileHeaders, type DownloadStore } from "./downloads.js";
-import { NotFoundError, ToolError } from "./errors.js";
+import { NotFoundError, ToolError, UploadPermissionError } from "./errors.js";
 import { logger } from "./logger.js";
 import { ATTACHMENT_MAX_BYTES } from "./mail/clean.js";
 import { registerTools } from "./tools/index.js";
 import type { ToolContext } from "./tools/registry.js";
 import type { MailBackend } from "./types.js";
-import { UPLOAD_MAX_BYTES, UploadQuotaError, type UploadStore } from "./uploads.js";
+import { UPLOAD_MAX_BYTES, UploadQuotaError, type UploadLinkStore, type UploadStore } from "./uploads.js";
 
 const require = createRequire(import.meta.url);
 const { version } = require("../package.json") as { version: string };
 
 const BODY_LIMIT_BYTES = 1024 * 1024;
 const DOWNLOAD_PATH = "/download/";
+const UPLOAD_LINK_PATH = "/upload/";
 
 export interface ServerOptions {
   config: Config;
   port: number;
   backends: Map<string, MailBackend>;
   uploads: UploadStore;
+  uploadLinks: UploadLinkStore;
   downloads: DownloadStore;
 }
 
@@ -97,7 +99,8 @@ async function handleMcp(
     }
   }
   const context: ToolContext = {
-    config: options.config, key, backends: options.backends, uploads: options.uploads, downloads: options.downloads,
+    config: options.config, key, backends: options.backends,
+    uploads: options.uploads, uploadLinks: options.uploadLinks, downloads: options.downloads,
   };
   const mcpServer = new McpServer({ name: "mailmcp", version });
   registerTools(mcpServer, context);
@@ -147,43 +150,86 @@ async function handleUpload(
     logger.info({ key: key.name, status: 405 }, "upload rejected");
     return;
   }
-  const canDraft = Object.keys(options.config.mailboxes)
-    .some((name) => effectivePermissions(options.config, key, name).includes("draft"));
-  if (!canDraft) {
+  if (!canStageUploads(options.config, key)) {
     request.resume();
-    plainError(response, 403, `Key '${key.name}' has no 'draft' permission on any mailbox; uploads are only for drafting attachments`, {});
+    plainError(response, 403, new UploadPermissionError(key.name).message, {});
     logger.info({ key: key.name, status: 403 }, "upload rejected");
     return;
   }
+  await stageBody(options, key.name, null, request, response);
+}
+
+function rejectUploadLink(response: ServerResponse): void {
+  plainError(response, 404, "Upload link is unknown, expired, or already used; call upload_link again for a new link", {});
+  logger.info({ key: null, status: 404 }, "upload rejected");
+}
+
+async function handleLinkUpload(
+  options: ServerOptions,
+  linkToken: string,
+  request: IncomingMessage,
+  response: ServerResponse,
+): Promise<void> {
+  if (request.method !== "POST") {
+    request.resume();
+    plainError(response, 405, "Method not allowed; POST raw attachment bytes to the upload link", { allow: "POST" });
+    logger.info({ key: null, status: 405 }, "upload rejected");
+    return;
+  }
+  const target = options.uploadLinks.get(linkToken, Date.now());
+  if (target === null) {
+    request.resume();
+    rejectUploadLink(response);
+    return;
+  }
+  await stageBody(options, target.keyName, linkToken, request, response);
+}
+
+// linkToken is null for bearer-authenticated uploads. A link is spent only by
+// a successful upload, so a rejected body can be retried on the same link.
+async function stageBody(
+  options: ServerOptions,
+  keyName: string,
+  linkToken: string | null,
+  request: IncomingMessage,
+  response: ServerResponse,
+): Promise<void> {
   let bytes: Buffer;
   try {
     bytes = await readBody(request, UPLOAD_MAX_BYTES);
   } catch (error) {
     if (error instanceof BodyTooLargeError) {
       plainError(response, 413, `Upload exceeds the ${UPLOAD_MAX_BYTES} byte (3 MB) per-attachment cap`, {});
-      logger.info({ key: key.name, status: 413 }, "upload rejected");
+      logger.info({ key: keyName, status: 413 }, "upload rejected");
       return;
     }
     throw error;
   }
   if (bytes.length === 0) {
     plainError(response, 400, "Empty body; POST the raw attachment bytes", {});
-    logger.info({ key: key.name, status: 400 }, "upload rejected");
+    logger.info({ key: keyName, status: 400 }, "upload rejected");
+    return;
+  }
+  // Concurrent requests can share a link while their bodies stream; from this
+  // re-check to the revoke nothing awaits, so exactly one of them wins.
+  if (linkToken !== null && options.uploadLinks.get(linkToken, Date.now()) === null) {
+    rejectUploadLink(response);
     return;
   }
   try {
-    const receipt = options.uploads.put(key.name, bytes, Date.now());
+    const receipt = options.uploads.put(keyName, bytes, Date.now());
+    if (linkToken !== null) options.uploadLinks.revoke(linkToken);
     response.writeHead(201, { "content-type": "application/json" });
     response.end(JSON.stringify({
       upload_id: receipt.uploadId,
       size: receipt.size,
       expires_at: receipt.expiresAt.toISOString(),
     }));
-    logger.info({ key: key.name, status: 201, size: receipt.size }, "upload staged");
+    logger.info({ key: keyName, status: 201, size: receipt.size }, "upload staged");
   } catch (error) {
     if (error instanceof UploadQuotaError) {
       plainError(response, 429, error.message, {});
-      logger.info({ key: key.name, status: 429 }, "upload rejected");
+      logger.info({ key: keyName, status: 429 }, "upload rejected");
       return;
     }
     throw error;
@@ -243,6 +289,14 @@ export async function startServer(options: ServerOptions): Promise<{ close: () =
       });
       return;
     }
+    if (request.url?.startsWith(UPLOAD_LINK_PATH) === true) {
+      handleLinkUpload(options, request.url.slice(UPLOAD_LINK_PATH.length), request, response).catch((error: unknown) => {
+        logger.error({ err: error }, "upload request handling failed");
+        if (!response.headersSent) plainError(response, 500, "Internal error", {});
+        else response.end();
+      });
+      return;
+    }
     if (request.url?.startsWith(DOWNLOAD_PATH) === true) {
       handleDownload(options, request.url.slice(DOWNLOAD_PATH.length), request, response).catch((error: unknown) => {
         logger.error({ err: error }, "download request handling failed");
@@ -253,7 +307,7 @@ export async function startServer(options: ServerOptions): Promise<{ close: () =
     }
     if (request.url !== "/mcp") {
       response.writeHead(404, { "content-type": "application/json" });
-      response.end(JSON.stringify({ error: "not found; endpoints are /mcp, /upload, and /download/<token>" }));
+      response.end(JSON.stringify({ error: "not found; endpoints are /mcp, /upload, /upload/<token>, and /download/<token>" }));
       return;
     }
     handleMcp(options, request, response).catch((error: unknown) => {

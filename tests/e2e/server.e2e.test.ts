@@ -9,7 +9,7 @@ import { ImapSmtpBackend } from "../../src/imap/backend.js";
 import { startServer } from "../../src/server.js";
 import { closeBackends } from "../../src/tools/registry.js";
 import type { MailBackend } from "../../src/types.js";
-import { UPLOAD_MAX_BYTES, UploadStore } from "../../src/uploads.js";
+import { UPLOAD_MAX_BYTES, UploadLinkStore, UploadStore } from "../../src/uploads.js";
 import { imapMailboxConfig, seedHtmlMessage, seedMessage } from "../helpers/greenmail.js";
 
 const PUBLIC_URL = "https://mail.example.test/prefix";
@@ -52,7 +52,8 @@ describe("server e2e (requires GreenMail)", () => {
   beforeAll(async () => {
     backends = new Map([["hermes", new ImapSmtpBackend("hermes", imapMailboxConfig())]]);
     const started = await startServer({
-      config: CONFIG, port: 0, backends, uploads: new UploadStore(), downloads: new DownloadStore(),
+      config: CONFIG, port: 0, backends,
+      uploads: new UploadStore(), uploadLinks: new UploadLinkStore(), downloads: new DownloadStore(),
     });
     close = started.close;
     baseUrl = `http://localhost:${started.port}`;
@@ -316,9 +317,9 @@ describe("server e2e (requires GreenMail)", () => {
   }
 
   // Stands in for the reverse proxy that maps public_url onto the server.
-  function localLink(result: ToolCallResult): string {
+  function localLink(result: ToolCallResult, kind: "download" | "upload" = "download"): string {
     const path = textOf(result).split(PUBLIC_URL)[1]?.split(/\s/)[0];
-    expect(path).toMatch(/^\/download\/[0-9a-f]{64}$/);
+    expect(path).toMatch(new RegExp(`^/${kind}/[0-9a-f]{64}$`));
     return `${baseUrl}${path}`;
   }
 
@@ -395,6 +396,51 @@ describe("server e2e (requires GreenMail)", () => {
     const broken = await failWith(new TypeError("internal detail"));
     expect(broken.status).toBe(500);
     expect(await broken.text()).not.toContain("internal detail");
+  });
+
+  it("upload_link stages a file without a bearer token and attaches it to a draft", async () => {
+    const { client, transport } = clientFor(baseUrl, "tok-hermes-0123456789");
+    await client.connect(transport);
+    const link = localLink(await client.callTool({ name: "upload_link", arguments: {} }), "upload");
+    const staged = await fetch(link, { method: "POST", body: Buffer.from("linked bytes") });
+    expect(staged.status).toBe(201);
+    const { upload_id } = (await staged.json()) as { upload_id: string };
+    const created = await client.callTool({
+      name: "create_draft",
+      arguments: {
+        to: ["Agent <agent@example.test>"], subject: `${subject}-linked`, body: "see attachment",
+        attachments: [{ filename: "note.txt", mime_type: "text/plain", upload_id }],
+      },
+    });
+    const draftId = textOf(created).match(/id (\S+)\./)?.[1];
+    const fetched = await client.callTool({ name: "get_attachment", arguments: { id: draftId, index: 0 } });
+    expect(textOf(fetched)).toContain("linked bytes");
+    await client.close();
+  });
+
+  it("an upload link survives a rejected body but only one successful upload, even when raced", async () => {
+    const { client, transport } = clientFor(baseUrl, "tok-hermes-0123456789");
+    await client.connect(transport);
+    const link = localLink(await client.callTool({ name: "upload_link", arguments: {} }), "upload");
+    await client.close();
+    expect((await fetch(link)).status).toBe(405);
+    expect((await fetch(link, { method: "POST" })).status).toBe(400);
+    expect((await fetch(link, { method: "POST", body: Buffer.alloc(UPLOAD_MAX_BYTES + 1) })).status).toBe(413);
+    const raced = await Promise.all([1, 2].map(() =>
+      fetch(link, { method: "POST", body: Buffer.alloc(1024 * 1024) })));
+    expect(raced.map((response) => response.status).sort()).toEqual([201, 404]);
+    const reused = await fetch(link, { method: "POST", body: "again" });
+    expect(reused.status).toBe(404);
+    expect(((await reused.json()) as { error: string }).error).toContain("call upload_link again");
+  });
+
+  it("upload_link is refused to keys without draft", async () => {
+    const { client, transport } = clientFor(baseUrl, "tok-reader-0123456789");
+    await client.connect(transport);
+    const result = await client.callTool({ name: "upload_link", arguments: {} });
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).toContain("no 'draft' permission");
+    await client.close();
   });
 
   it("rejects an unknown upload id with re-upload guidance", async () => {

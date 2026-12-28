@@ -1,8 +1,20 @@
 import { randomBytes } from "node:crypto";
+import { LinkStore } from "./links.js";
 
 export const UPLOAD_MAX_BYTES = 3 * 1024 * 1024;
 export const UPLOAD_TTL_MS = 30 * 60 * 1000;
 export const UPLOAD_QUOTA_BYTES = 30 * 1024 * 1024;
+export const UPLOAD_LINK_TTL_MS = 10 * 60 * 1000;
+
+export interface UploadLinkTarget {
+  keyName: string;
+}
+
+export class UploadLinkStore extends LinkStore<UploadLinkTarget> {
+  constructor() {
+    super(UPLOAD_LINK_TTL_MS);
+  }
+}
 
 export class UploadQuotaError extends Error {
   constructor(keyName: string, liveBytes: number) {
