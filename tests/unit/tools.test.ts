@@ -116,9 +116,10 @@ describe("tool layer", () => {
     const { client } = await connect(0, new FakeBackend());
     const tools = await client.listTools();
     expect(tools.tools.map((t) => t.name).sort()).toEqual([
-      "create_draft", "delete_message", "get_attachment", "get_message",
+      "create_draft", "get_attachment", "get_message",
       "list_accounts", "list_folders", "list_messages", "mark_read",
-      "mark_unread", "move_message", "search_messages", "send_draft", "update_draft",
+      "mark_unread", "move_message", "search_messages", "send_draft",
+      "trash_message", "update_draft",
     ]);
   });
 

@@ -585,7 +585,7 @@ export class ImapSmtpBackend implements MailBackend {
   private async resolveMoveTarget(target: string): Promise<string> {
     const special = await this.session.specialFolders();
     if (target === "trash" || (special.trash !== undefined && target === special.trash)) {
-      throw new InvalidInputError("moving to Trash is not allowed; use delete_message instead");
+      throw new InvalidInputError("moving to Trash is not allowed; use trash_message instead");
     }
     if (target === "junk" || target === "archive") {
       return this.session.ensureSpecialFolder(target);

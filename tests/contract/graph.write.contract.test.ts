@@ -74,7 +74,7 @@ describe("GraphBackend writes (fake Graph)", () => {
 
   it("rejects trash as a move target but deletes to trash", async () => {
     const rejected = await backend.move([inboxShortId], "trash");
-    expect(rejected.failed[0]?.reason).toContain("delete_message");
+    expect(rejected.failed[0]?.reason).toContain("trash_message");
     const deleted = await backend.deleteToTrash([inboxShortId]);
     expect(deleted.done).toHaveLength(1);
     expect(fake.messagesIn("deleteditems")).toHaveLength(1);

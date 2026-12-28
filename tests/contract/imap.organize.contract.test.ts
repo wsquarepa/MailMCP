@@ -29,10 +29,10 @@ describe("ImapSmtpBackend organize (requires GreenMail)", () => {
     expect(unread.done).toEqual([{ id, newId: id }]);
   });
 
-  it("rejects trash as a move target, naming delete_message", async () => {
+  it("rejects trash as a move target, naming trash_message", async () => {
     const result = await backend.move([id], "trash");
     expect(result.done).toEqual([]);
-    expect(result.failed[0]?.reason).toContain("delete_message");
+    expect(result.failed[0]?.reason).toContain("trash_message");
   });
 
   it("moves to junk and back without fabricating ids", async () => {

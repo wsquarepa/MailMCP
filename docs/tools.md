@@ -14,7 +14,7 @@
 | `move_message` | Move messages to a folder or to junk, archive, or inbox. |
 | `mark_read` | Mark messages as read. |
 | `mark_unread` | Mark messages as unread. |
-| `delete_message` | Move messages to Trash without permanently deleting them. |
+| `trash_message` | Move messages to Trash without permanently deleting them. |
 
 ## Attachment downloads
 

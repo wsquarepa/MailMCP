@@ -484,7 +484,7 @@ export class GraphBackend implements MailBackend {
     const requested = target.toLowerCase();
     const wellKnown = WELL_KNOWN[requested] ?? requested;
     if (wellKnown === "deleteditems") {
-      throw new InvalidInputError("moving to Trash is not allowed; use delete_message instead");
+      throw new InvalidInputError("moving to Trash is not allowed; use trash_message instead");
     }
     if (Object.values(WELL_KNOWN).includes(wellKnown)) return wellKnown;
     const id = (await this.folderIds()).get(requested);

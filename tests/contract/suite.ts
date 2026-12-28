@@ -149,7 +149,7 @@ export function runMailBackendContract(descriptor: BackendDescriptor): void {
       const id = await idOf(marker, null);
       const rejected = await backend.move([id], "trash");
       expect(rejected.done).toEqual([]);
-      expect(rejected.failed[0]?.reason).toContain("delete_message");
+      expect(rejected.failed[0]?.reason).toContain("trash_message");
       const moved = await backend.move([id], "junk");
       expect(moved.failed).toEqual([]);
       expect(moved.done).toHaveLength(1);

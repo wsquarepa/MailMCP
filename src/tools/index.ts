@@ -392,7 +392,7 @@ export function registerTools(server: McpServer, context: ToolContext): void {
   }));
 
   server.registerTool("move_message", {
-    description: "Move messages to a folder, or the special targets junk/archive/inbox. Trash requires delete_message.",
+    description: "Move messages to a folder, or the special targets junk/archive/inbox. Trash requires trash_message.",
     inputSchema: {
       mailbox: z.string().optional(),
       ids: z.array(z.string()).min(1),
@@ -419,10 +419,10 @@ export function registerTools(server: McpServer, context: ToolContext): void {
     return text(formatBulk("Marked unread", await backend.markUnread(args.ids)));
   }));
 
-  server.registerTool("delete_message", {
+  server.registerTool("trash_message", {
     description: "Move messages to Trash. There is no permanent delete.",
     inputSchema: { mailbox: z.string().optional(), ids: z.array(z.string()).min(1) },
-  }, async (args) => runTool("delete_message", key.name, args.mailbox ?? null, async () => {
+  }, async (args) => runTool("trash_message", key.name, args.mailbox ?? null, async () => {
     const { backend } = gate(args.mailbox, "delete");
     return text(formatBulk("Deleted to Trash", await backend.deleteToTrash(args.ids)));
   }));
